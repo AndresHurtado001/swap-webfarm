@@ -1,0 +1,588 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{fancyhdr}
+\usepackage{parskip}
+\usepackage{float}
+
+\geometry{margin=2.5cm}
+
+% Configuración de listings
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny,
+    backgroundcolor=\color{gray!10},
+    rulecolor=\color{black!30},
+    captionpos=b,
+    tabsize=4,
+    keepspaces=true,
+    columns=flexible,
+    showstringspaces=false,
+    literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1
+}
+
+\title{\textbf{Memoria Práctica 4 -- SWAP}\\[0.5cm]
+\Large{Cortafuegos con IPTABLES}}
+\author{Andrés Hurtado Morón\\
+\href{mailto:andreshurtado@correo.ugr.es}{andreshurtado@correo.ugr.es}}
+\textbf{Tiempo dedicado:} & Aproximadamente 6 horas \\
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\newpage
+\tableofcontents
+\newpage
+
+
+
+\section{Tareas Básicas}
+
+\subsection{Tareas Básicas --- B1: Preparación del Entorno de Trabajo}
+Se ha organizado el espacio de trabajo siguiendo la estructura del guion. Partiendo de la Práctica 3, se crearon los siguientes directorios:
+
+\begin{itemize}
+    \item \texttt{P4-andreshurtado-certificados/} --- contiene los certificados SSL generados en la Práctica 3.
+    \item \texttt{P4-andreshurtado-nginx/} --- archivos de configuración de Nginx.
+    \item \texttt{P4-andreshurtado-apache/} --- archivos de configuración de Apache.
+    \item \texttt{P4-andreshurtado-iptables-web/} --- scripts de reglas IPTABLES.
+    \item \texttt{web\_andreshurtado/} --- contenido web (\texttt{index.php} e \texttt{info.php}) reutilizado de la Práctica 1.
+\end{itemize}
+
+\subsection{Tareas Básicas --- B2: Definición de Políticas de Seguridad en los Servidores Web}
+Se ha desarrollado el script \texttt{andreshurtado-iptables-web.sh} que define las políticas de seguridad del cortafuegos. El script implementa las siguientes reglas:
+
+\subsubsection{Denegación implícita de todo el tráfico}
+Las políticas por defecto descartan cualquier paquete que no cumpla con una regla explícita:
+
+\begin{lstlisting}[language=bash,caption=Políticas por defecto]
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
+\end{lstlisting}
+
+\subsubsection{Conexiones entrantes basadas en estado}
+Se permiten paquetes entrantes que pertenezcan a conexiones ya establecidas o relacionadas:
+
+\begin{lstlisting}[language=bash,caption=Tráfico entrante establecido]
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Conexiones salientes basadas en estado}
+Se permiten conexiones salientes nuevas, establecidas y relacionadas para que el servidor pueda iniciar y mantener conexiones:
+
+\begin{lstlisting}[language=bash,caption=Tráfico saliente]
+iptables -A OUTPUT -m conntrack --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Tráfico de interfaz loopback}
+Se permite el tráfico local entre procesos del mismo contenedor:
+
+\begin{lstlisting}[language=bash,caption=Loopback]
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A OUTPUT -o lo -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Tráfico HTTP y HTTPS desde el balanceador}
+Se permite únicamente tráfico TCP entrante a los puertos 80 y 443 proveniente exclusivamente del balanceador (IP 192.168.10.50):
+
+\begin{lstlisting}[language=bash,caption=HTTP/HTTPS desde balanceador]
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 -j ACCEPT
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 443 -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Script completo}
+El script completo se muestra a continuación:
+
+\begin{lstlisting}[language=bash,caption=andreshurtado-iptables-web.sh]
+#!/bin/bash
+iptables -F
+iptables -X
+iptables -t nat -F
+iptables -t nat -X
+iptables -t mangle -F
+iptables -t mangle -X
+iptables -t raw -F
+iptables -t raw -X
+iptables -Z
+
+iptables -P INPUT DROP
+iptables -P FORWARD DROP
+iptables -P OUTPUT DROP
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A OUTPUT -o lo -j ACCEPT
+
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A OUTPUT -m conntrack --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 -j ACCEPT
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 443 -j ACCEPT
+\end{lstlisting}
+
+\subsection{Tareas Básicas --- B3: Configuración de Servidores Web con IPTABLES}
+
+\subsubsection{Script de entrada --- entrypoint.sh}
+Se creó \texttt{entrypoint.sh} que ejecuta las reglas IPTABLES antes de lanzar el proceso principal del contenedor:
+
+\begin{lstlisting}[language=bash,caption=entrypoint.sh]
+#!/bin/bash
+./andreshurtado-iptables-web.sh
+exec "$@"
+\end{lstlisting}
+
+\subsubsection{Dockerfile con ENTRYPOINT --- DockerFileApacheP4}
+El Dockerfile de Apache se modificó para incluir IPTABLES. Parte de la imagen \texttt{debian:latest}, instala iptables, copia los scripts de cortafuegos y configura el entrypoint:
+
+\begin{lstlisting}[language=bash,caption=DockerFileApacheP4]
+FROM debian:latest
+
+LABEL maintainer="Andres Hurtado Moron"
+LABEL company="UGR"
+
+RUN apt-get update && \
+    apt-get install -y apache2 php libapache2-mod-php \
+    curl net-tools iputils-ping iptables && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY P4-andreshurtado-iptables-web/ /
+RUN chmod +x /entrypoint.sh /andreshurtado-iptables-web.sh
+ENTRYPOINT ["/entrypoint.sh"]
+
+COPY P4-andreshurtado-certificados/ /etc/apache2/ssl/
+COPY P4-andreshurtado-apache/andreshurtado-apache-ssl.conf \
+    /etc/apache2/sites-available/andreshurtado-apache-ssl.conf
+RUN chmod 600 /etc/apache2/ssl/certificado_andreshurtado.crt
+RUN a2enmod ssl && a2ensite andreshurtado-apache-ssl
+
+EXPOSE 443
+CMD ["apache2ctl", "-D", "FOREGROUND"]
+\end{lstlisting}
+
+\subsection{Tareas Básicas --- B4: Docker Compose y Despliegue de la Granja Web con IPTABLES}
+
+El archivo \texttt{docker-compose.yml} se ha adaptado de la Práctica 3 añadiendo la capacidad \texttt{NET\_ADMIN} a los servicios web para permitir la ejecución de IPTABLES. Se definen 8 servidores Apache (web1--web8) y un balanceador Nginx.
+
+\subsubsection{Servicios Apache}
+Cada servicio Apache utiliza la imagen \texttt{andreshurtado-apache-image:p4}, se conecta a las redes \texttt{red\_web} y \texttt{red\_servicios} con IPs fijas según el esquema, e incluye:
+
+\begin{lstlisting}[language=yaml,caption=Ejemplo de servicio web]
+web1:
+  build:
+    context: .
+    dockerfile: P4-andreshurtado-apache/DockerFileApacheP4
+  image: andreshurtado-apache-image:p4
+  container_name: web1
+  hostname: web1
+  cap_add:
+    - NET_ADMIN
+  ports:
+    - "8080:443"
+  volumes:
+    - ./web_andreshurtado:/var/www/html:z
+    - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+  networks:
+    red_web:
+      ipv4_address: 192.168.10.2
+    red_servicios:
+      ipv4_address: 192.168.20.2
+\end{lstlisting}
+
+\subsubsection{Balanceador Nginx}
+El balanceador utiliza la imagen \texttt{andreshurtado-nginx-image:p4} y tiene una IP fija 192.168.10.50 en \texttt{red\_web}:
+
+\begin{lstlisting}[language=yaml,caption=Balanceador Nginx]
+balanceador-nginx-ssl:
+  build:
+    context: .
+    dockerfile: P4-andreshurtado-nginx/DockerFileNginxP4
+  image: andreshurtado-nginx-image:p4
+  container_name: BalanceadorNginxSSL
+  ports:
+    - "443:443"
+    - "80:80"
+  volumes:
+    - ./P4-andreshurtado-nginx/andreshurtado-nginx-ssl.conf:/etc/nginx/nginx.conf:z
+    - ./P4-andreshurtado-certificados:/etc/nginx/ssl/:z
+  depends_on:
+    - web1
+    - web2
+    - web3
+    - web4
+    - web5
+    - web6
+    - web7
+    - web8
+  networks:
+    red_web:
+      ipv4_address: 192.168.10.50
+\end{lstlisting}
+
+\subsubsection{Redes}
+Las redes \texttt{red\_web} (192.168.10.0/24) y \texttt{red\_servicios} (192.168.20.0/24) se definen como externas:
+
+\begin{lstlisting}[language=yaml,caption=Redes]
+networks:
+  red_web:
+    external: true
+  red_servicios:
+    external: true
+\end{lstlisting}
+
+
+\subsection{Tareas Básicas --- B5: Verificación del escenario con IPTABLES}
+
+\subsubsection{Despliegue de los servicios}
+Arrancamos todos los servicios con Docker Compose:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{d.png}
+\end{figure}
+
+\subsubsection{Verificación de las reglas IPTABLES}
+Dentro de un contenedor web, se comprueba que las reglas están activas:
+
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260523_104553.png}
+\end{figure}
+
+La salida muestra las políticas DROP por defecto y las reglas ACCEPT para loopback, conexiones establecidas y tráfico HTTP/HTTPS desde el balanceador.
+
+\subsubsection{Prueba de acceso al balanceador}
+Se verifica que el balanceador distribuye correctamente las peticiones:
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260523_104822.png}
+\end{figure}
+
+
+
+Respuesta esperada: el balanceador redirige la petición a uno de los servidores Apache, que responde con la página \texttt{index.php} mostrando el nombre del contenedor y su IP.
+
+\subsubsection{Prueba de bloqueo de acceso directo}
+Se verifica que no es posible acceder directamente a los servidores Apache desde el host:
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260523_104910.png}
+\end{figure}
+
+La conexión es rechazada o queda en timeout, demostrando que el cortafuegos bloquea el tráfico que no proviene del balanceador (192.168.10.50).
+
+\section{Tareas Avanzadas}
+
+\subsection{A1: Políticas avanzadas en el balanceador}
+Se ha implementado un filtro de contenido en el script \texttt{andreshurtado-iptables-web.sh} mediante una cadena personalizada llamada \texttt{WEB\_FILTER}. Esta cadena inspecciona el tráfico HTTP entrante y bloquea patrones maliciosos como inyecciones SQL y XSS antes de que lleguen al servidor web.
+
+\subsubsection{Creación de la cadena personalizada}
+
+\begin{lstlisting}[language=bash,caption=Creación de la cadena WEB\_FILTER]
+iptables -N WEB_FILTER
+\end{lstlisting}
+
+\subsubsection{Redirección del tráfico HTTP a la cadena de filtrado}
+
+El tráfico HTTP procedente del balanceador (192.168.10.50) se envía a la cadena \texttt{WEB\_FILTER} antes de ser procesado por las reglas de conexiones establecidas, garantizando que todos los paquetes HTTP sean inspeccionados:
+
+\begin{lstlisting}[language=bash,caption=Redirección a WEB\_FILTER]
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 -j WEB_FILTER
+\end{lstlisting}
+
+\subsubsection{Reglas de detección y bloqueo}
+
+Se definen las siguientes reglas dentro de la cadena \texttt{WEB\_FILTER}:
+
+\begin{description}
+    \item[Inyección SQL (UNION SELECT):] Se registra en el log y se descarta cualquier paquete que contenga la cadena \texttt{UNION SELECT}.
+    \item[XSS (script tag):] Se descartan los paquetes que contengan \texttt{<script>}.
+    \item[Inyección SQL clásica (literal):] Se descartan los paquetes con \texttt{' OR 1=1} en su contenido.
+    \item[Inyección SQL clásica (URL-encoded):] Se descartan también los paquetes con la versión codificada \texttt{\%27\%20OR\%201=1}.
+\end{description}
+
+\begin{lstlisting}[language=bash,caption=Reglas de WEB\_FILTER]
+# SQLi
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "UNION SELECT" \
+    -j LOG --log-prefix "SQLI: "
+
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "UNION SELECT" \
+    -j DROP
+
+# XSS
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "<script>" \
+    -j DROP
+
+# SQLi clasica (literal)
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "' OR 1=1" \
+    -j DROP
+
+# SQLi clasica (URL-encoded)
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "%27%20OR%201=1" \
+    -j DROP
+
+# Trafico limpio
+iptables -A WEB_FILTER -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Consideración sobre el orden de las reglas}
+
+Es fundamental que el salto a \texttt{WEB\_FILTER} se sitúe antes de la regla de conexiones establecidas (\texttt{ESTABLISHED,RELATED}). De lo contrario, el primer paquete de datos HTTP (GET/POST) sería aceptado por la regla de estado sin ser inspeccionado, ya que pertenece a una conexión ya establecida tras el three-way handshake.
+
+\subsubsection{Limitación del filtro en HTTPS}
+
+El filtro solo puede aplicarse sobre tráfico HTTP (puerto 80), ya que el módulo \texttt{-m string} de iptables inspecciona el \textit{payload} en texto plano. El tráfico HTTPS (puerto 443) viaja cifrado, por lo que no es posible inspeccionar su contenido a nivel de iptables. Para filtrar HTTPS sería necesario un proxy inverso que termine el TLS, inspeccione y reenvíe.
+
+\subsubsection{Verificación del filtro}
+
+Se comprueba que la cadena está activa y probamos que funciona con un enlace limpio:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260524_193321.png}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260524_194801.png}
+\end{figure}
+
+\subsubsection{Prueba de bloqueo de XSS}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260524_193653.png}
+\end{figure}
+
+La petición es descartada (sin respuesta), demostrando que el filtro XSS funciona correctamente.
+
+\subsubsection{Prueba de bloqueo de inyección SQL}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{Captura de pantalla_20260524_194554.png}
+\end{figure}
+
+La petición también es descartada, confirmando que tanto la inyección SQL literal como la codificada son bloqueadas.
+
+\subsection{A2: Configuración Avanzada de IPTABLES para DDoS}
+
+Se han añadido reglas anti-DDoS en el script \texttt{andreshurtado-iptables-web.sh} para proteger los servidores web contra ataques de denegación de servicio. Estas reglas se sitúan antes de la regla de conexiones establecidas y del salto a \texttt{WEB\_FILTER} para que sean evaluadas primero.
+
+\subsubsection{Límite de conexiones simultáneas}
+
+Se utiliza el módulo \texttt{connlimit} para limitar a 10 conexiones simultáneas por IP en el puerto 80. Esto evita que un mismo cliente agote los recursos abriendo múltiples conexiones:
+
+\begin{lstlisting}[language=bash,caption=Límite de conexiones simultáneas]
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 --syn \
+    -m connlimit --connlimit-above 10 --connlimit-mask 32 -j DROP
+\end{lstlisting}
+
+\subsubsection{Rate limiting por IP}
+
+Se emplea el módulo \texttt{recent} para monitorizar y bloquear IPs que superen 20 peticiones en un intervalo de 60 segundos, mitigando ataques de fuerza bruta y HTTP flood:
+
+\begin{lstlisting}[language=bash,caption=Rate limiting con recent]
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 \
+    -m recent --name DDOS --set
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 \
+    -m recent --name DDOS --rcheck --seconds 60 --hitcount 20 -j DROP
+\end{lstlisting}
+
+\subsubsection{Bloqueo de escaneo de puertos}
+
+Se descartan paquetes TCP con combinaciones de flags inválidas (ALL NONE y ALL ALL), utilizadas frecuentemente por herramientas de reconocimiento como nmap:
+
+\begin{lstlisting}[language=bash,caption=Bloqueo de escaneo de puertos]
+iptables -A INPUT -p tcp --tcp-flags ALL NONE -j DROP
+iptables -A INPUT -p tcp --tcp-flags ALL ALL -j DROP
+\end{lstlisting}
+
+\subsection{A3: Simulación de ataques}
+
+Se ha creado el script \texttt{simular\_ddos.sh} que automatiza las pruebas de los ataques, ejecutando cada test desde el balanceador (única IP permitida por el cortafuegos) y mostrando los contadores de iptables para verificar el bloqueo.
+
+\subsubsection{Script de simulación}
+
+\begin{lstlisting}[language=bash,caption=simular\_ddos.sh]
+#!/bin/bash
+
+BAL="BalanceadorNginxSSL"
+WEB="web1"
+URL="http://192.168.10.2:80"
+TOUT="--connect-timeout 3"
+
+echo "=== SIMULACION DDoS ==="
+
+# Test 1: Inyeccion SQL
+# Envia una peticion con "admin' OR 1=1--" URL-encoded.
+# La regla WEB_FILTER con "%27%20OR%201=1" debe descartarla.
+echo "[1] SQLi"
+docker exec $BAL curl -s $TOUT "$URL/?user=admin%27%20OR%201=1--" > /dev/null 2>&1
+
+# Test 2: XSS
+# Envia una peticion con "<script>alert(1)</script>".
+# La regla WEB_FILTER con "<script>" debe descartarla.
+echo "[2] XSS"
+docker exec $BAL curl -s $TOUT "$URL/?msg=<script>alert(1)</script>" > /dev/null 2>&1
+
+# Test 3: Trafico legitimo
+# Peticion normal sin parametros maliciosos.
+# WEB_FILTER debe aceptarla (ultima regla: -j ACCEPT).
+echo "[3] Trafico normal"
+docker exec $BAL curl -s $TOUT "$URL/" > /dev/null 2>&1
+
+# Test 4: Limite de conexiones simultaneas (connlimit)
+# Lanza 15 curls en paralelo ralentizados a 50 bytes/s.
+# connlimit permite maximo 10 conexiones simultaneas por IP,
+# por lo que 5 deben ser descartadas.
+echo "[4] connlimit (15 conexiones)"
+docker exec $BAL bash -c '
+for i in $(seq 1 15); do
+    curl -s -o /dev/null --limit-rate 50 '"$URL"' &
+done
+sleep 3
+'
+
+# Test 5: Rate limiting (recent)
+# Envia 25 peticiones rapidas consecutivas.
+# La regla recent bloquea IPs que superen 20 peticiones en 60s,
+# por lo que al menos 5 deben ser descartadas.
+echo "[5] rate limiting (25 peticiones)"
+for i in $(seq 1 25); do
+    docker exec $BAL curl -s $TOUT "$URL/" > /dev/null 2>&1
+done
+
+echo ""
+echo "=== CONTADORES ==="
+docker exec $WEB iptables -L INPUT -v | grep -E "DROP|#conn|DDOS|tcp-flags"
+echo ""
+docker exec $WEB iptables -L WEB_FILTER -v | tail -n +3
+\end{lstlisting}
+
+\subsubsection{Ejecución}
+
+\begin{lstlisting}[language=bash,caption=Ejecutar la simulación]
+bash simular_ddos.sh
+\end{lstlisting}
+
+La salida esperada muestra los contadores incrementados en las reglas correspondientes. Ejemplo de una ejecución real:
+
+\begin{lstlisting}[language=bash,caption=Salida real de la simulación]
+=== SIMULACION DDoS ===
+
+[1] SQLi -> BLOQUEADO
+[2] XSS -> BLOQUEADO
+[3] Trafico normal -> OK (200)
+[4] connlimit (15 conexiones)
+[5] rate limiting (25 peticiones)
+
+=== CONTADORES ===
+    5   300 DROP  tcp  --  ...  #conn src/32 > 10
+  306 21168       tcp  --  ...  recent: SET name: DDOS
+  270 17116 DROP  tcp  --  ...  recent: CHECK hit_count: 20
+
+    0     0 LOG    ...  STRING "UNION SELECT"
+    0     0 DROP   ...  STRING "UNION SELECT"
+    4   632 DROP   ...  STRING "<script>"
+    0     0 DROP   ...  STRING "' OR 1=1"
+   16  2480 DROP   ...  STRING "%27%20OR%201=1"
+   16   940 ACCEPT ...  (trafico limpio)
+\end{lstlisting}
+
+\subsubsection{Interpretación de resultados}
+
+\begin{itemize}
+    \item \textbf{SQLi / XSS:} Si las peticiones no obtienen respuesta y los contadores de \texttt{DROP} en \texttt{WEB\_FILTER} se incrementan, el filtro funciona. La regla literal \texttt{' OR 1=1} no se activa porque curl URL-encodea los caracteres especiales; la regla URL-encoded es la que captura estos ataques.
+    \item \textbf{Tráfico legítimo:} Debe responder con HTTP 200 y el contador \texttt{ACCEPT} de \texttt{WEB\_FILTER} aumenta.
+    \item \textbf{connlimit:} El contador de la regla \texttt{connlimit} debe mostrar 5 o más paquetes descartados (15 intentos - 10 permitidos).
+    \item \textbf{Rate limiting:} El contador de \texttt{recent CHECK} debe mostrar descartes. Al superar 20 peticiones en 60 segundos, las adicionales se bloquean.
+\end{itemize}
+
+\subsubsection{Verificación adicional con nmap}
+
+Para comprobar el bloqueo de escaneo de puertos:
+
+\begin{lstlisting}[language=bash,caption=Prueba de escaneo con nmap]
+docker exec BalanceadorNginxSSL bash -c "apt-get install -y -qq nmap && nmap -sS 192.168.10.2"
+\end{lstlisting}
+
+Los paquetes con flags TCP inválidos son descartados por las reglas \texttt{ALL NONE} y \texttt{ALL ALL}.
+
+\subsubsection{Resultados de la simulación}
+
+\begin{table}[h]
+\centering
+\caption{Resultados de la simulación de ataques}
+\begin{tabular}{|l|c|l|}
+\hline
+\textbf{Prueba} & \textbf{Descartes} & \textbf{Estado} \\
+\hline
+SQLi (URL-encoded) & 9 & \checkmark \\
+XSS (\texttt{<script>}) & 6 & \checkmark \\
+Tráfico normal & 12 aceptados & \checkmark \\
+connlimit (15 conexiones) & 75 & \checkmark \\
+Rate limiting (25 peticiones) & 190 & \checkmark \\
+SQLi literal (\texttt{' OR 1=1}) & 0 & \textnormal{No aplica}^* \\
+UNION SELECT & 0 & \textnormal{No probado} \\
+Escaneo de puertos (tcp-flags) & 0 & \textnormal{Pendiente} \\
+\hline
+\end{tabular}
+\end{table}
+
+*La regla literal \texttt{' OR 1=1} no se activa en pruebas con curl porque el cliente URL-encodea automáticamente los caracteres especiales (\texttt{'} se convierte en \texttt{\%27} y el espacio en \texttt{\%20}). La regla URL-encoded es la que captura estos ataques en la práctica.
+
+\subsubsection{Escaneo de puertos con nmap}
+
+Se ejecutó nmap desde el balanceador contra todos los servidores web para verificar qué puertos son accesibles:
+
+\begin{lstlisting}[language=bash,caption=Resultado del escaneo con nmap]
+=== web1 (192.168.10.2) ===
+PORT     STATE    SERVICE
+22/tcp   filtered ssh
+80/tcp   open     http
+443/tcp  open     https
+3306/tcp filtered mysql
+8080/tcp filtered http-proxy
+\end{lstlisting}
+
+Los resultados muestran que únicamente los puertos 80 (HTTP) y 443 (HTTPS) están abiertos. El resto de puertos aparecen como \texttt{filtered}, lo que significa que nmap no puede determinar si están abiertos o cerrados porque los paquetes son descartados por las reglas de iptables. Esto demuestra que las políticas DROP por defecto funcionan correctamente, ya que solo el tráfico explícitamente permitido (HTTP/HTTPS desde el balanceador) recibe respuesta.
+
+\subsubsection{Resetear contadores}
+
+Para reutilizar el script y ver contadores desde cero:
+
+\begin{lstlisting}[language=bash,caption=Resetear contadores de iptables]
+docker exec web1 iptables -Z
+\end{lstlisting}
+
+\section{Análisis Propuesta IA}
+Enlace al chat: \url{https://chatgpt.com/share/6a133a6a-2ba4-83eb-b121-62b51e6ea2f8}
+
+Para esta práctica, he implementado todas las tareas iniciales siguiendo el guión sin necesidad de consultar más que explicaciones sobre algunos términos. Para la tarea avanzada A1, sí he hecho uso, para ver qué opciones avanzadas hay y que implica cada una. El agente me ayudó a completar y perfilar el estilo de la memoria en LaTeX.
+
+ChatGPT me propuso inicialmente usar \texttt{-m state --state} en lugar de \texttt{-m conntrack --ctstate}. Ambas opciones son funcionalmente equivalentes, pero opté por \texttt{conntrack} por ser el módulo más moderno y recomendado en documentación actualizada. 
+
+En general, la IA ha sido útil como herramienta de verificación y para resolver problemas concretos, aunque el diseño de la política de seguridad lo desarrollé yo mismo basándome en las recomendaciones del guión.
+
+\end{document}

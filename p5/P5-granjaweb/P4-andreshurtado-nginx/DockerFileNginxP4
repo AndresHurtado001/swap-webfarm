@@ -1,0 +1,21 @@
+FROM nginx:latest
+
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+RUN apt-get update && \
+    apt-get install -y curl net-tools iputils-ping nmap && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /etc/nginx/ssl 
+
+COPY P4-andreshurtado-certificados/ /etc/nginx/ssl/
+COPY P4-andreshurtado-nginx/andreshurtado-nginx-ssl.conf /etc/nginx/nginx.conf
+
+RUN chmod 644 /etc/nginx/nginx.conf
+
+EXPOSE 443
+EXPOSE 80
+
+CMD ["nginx", "-g", "daemon off;"]

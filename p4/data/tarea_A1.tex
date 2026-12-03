@@ -1,0 +1,95 @@
+\section{Tareas Avanzadas}
+
+\subsection{A1: Filtro de contenido web (Web Filter)}
+
+Se ha implementado un filtro de contenido en el script \texttt{andreshurtado-iptables-web.sh} mediante una cadena personalizada llamada \texttt{WEB\_FILTER}. Esta cadena inspecciona el tráfico HTTP entrante y bloquea patrones maliciosos como inyecciones SQL y XSS antes de que lleguen al servidor web.
+
+\subsubsection{Creación de la cadena personalizada}
+
+\begin{lstlisting}[language=bash,caption=Creación de la cadena WEB\_FILTER]
+iptables -N WEB_FILTER
+\end{lstlisting}
+
+\subsubsection{Redirección del tráfico HTTP a la cadena de filtrado}
+
+El tráfico HTTP procedente del balanceador (192.168.10.50) se envía a la cadena \texttt{WEB\_FILTER} antes de ser procesado por las reglas de conexiones establecidas, garantizando que todos los paquetes HTTP sean inspeccionados:
+
+\begin{lstlisting}[language=bash,caption=Redirección a WEB\_FILTER]
+iptables -A INPUT -p tcp -s 192.168.10.50 --dport 80 -j WEB_FILTER
+\end{lstlisting}
+
+\subsubsection{Reglas de detección y bloqueo}
+
+Se definen las siguientes reglas dentro de la cadena \texttt{WEB\_FILTER}:
+
+\begin{description}
+    \item[Inyección SQL (UNION SELECT):] Se registra en el log y se descarta cualquier paquete que contenga la cadena \texttt{UNION SELECT}.
+    \item[XSS (script tag):] Se descartan los paquetes que contengan \texttt{<script>}.
+    \item[Inyección SQL clásica (literal):] Se descartan los paquetes con \texttt{' OR 1=1} en su contenido.
+    \item[Inyección SQL clásica (URL-encoded):] Se descartan también los paquetes con la versión codificada \texttt{\%27\%20OR\%201=1}.
+\end{description}
+
+\begin{lstlisting}[language=bash,caption=Reglas de WEB\_FILTER]
+# SQLi
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "UNION SELECT" \
+    -j LOG --log-prefix "SQLI: "
+
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "UNION SELECT" \
+    -j DROP
+
+# XSS
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "<script>" \
+    -j DROP
+
+# SQLi clasica (literal)
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "' OR 1=1" \
+    -j DROP
+
+# SQLi clasica (URL-encoded)
+iptables -A WEB_FILTER \
+    -m string --algo bm --string "%27%20OR%201=1" \
+    -j DROP
+
+# Trafico limpio
+iptables -A WEB_FILTER -j ACCEPT
+\end{lstlisting}
+
+\subsubsection{Consideración sobre el orden de las reglas}
+
+Es fundamental que el salto a \texttt{WEB\_FILTER} se sitúe antes de la regla de conexiones establecidas (\texttt{ESTABLISHED,RELATED}). De lo contrario, el primer paquete de datos HTTP (GET/POST) sería aceptado por la regla de estado sin ser inspeccionado, ya que pertenece a una conexión ya establecida tras el three-way handshake.
+
+\subsubsection{Limitación del filtro en HTTPS}
+
+El filtro solo puede aplicarse sobre tráfico HTTP (puerto 80), ya que el módulo \texttt{-m string} de iptables inspecciona el \textit{payload} en texto plano. El tráfico HTTPS (puerto 443) viaja cifrado, por lo que no es posible inspeccionar su contenido a nivel de iptables. Para filtrar HTTPS sería necesario un proxy inverso que termine el TLS, inspeccione y reenvíe.
+
+\subsubsection{Verificación del filtro}
+
+Se comprueba que la cadena está activa y se ven los contadores de paquetes coincidentes:
+
+\begin{lstlisting}[language=bash,caption=Verificación de WEB\_FILTER]
+docker exec web1 iptables -L WEB_FILTER -v
+\end{lstlisting}
+
+\subsubsection{Prueba de bloqueo de XSS}
+
+\begin{lstlisting}[language=bash,caption=Prueba de bloqueo XSS]
+docker exec BalanceadorNginxSSL bash -c \
+    'curl -s "http://192.168.10.2:80/?msg=<script>alert(1)</script>"'
+\end{lstlisting}
+
+La petición es descartada (sin respuesta), demostrando que el filtro XSS funciona correctamente.
+
+\subsubsection{Prueba de bloqueo de inyección SQL}
+
+\begin{lstlisting}[language=bash,caption=Prueba de bloqueo SQLi]
+docker exec BalanceadorNginxSSL bash -c \
+    'curl -s "http://192.168.10.2:80/?user=admin%27%20OR%201=1--"'
+\end{lstlisting}
+
+La petición también es descartada, confirmando que tanto la inyección SQL literal como la codificada son bloqueadas.
+
+\end{document}

@@ -1,0 +1,33 @@
+# Claves privadas y material local
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Certificados generados (los .crt públicos sí se versionan)
+*.srl
+
+# Docker / Compose
+*.log
+
+# LaTeX
+*.aux
+*.fls
+*.fdb_latexmk
+*.out
+*.toc
+*.synctex.gz
+*.nav
+*.snm
+*.vrb
+
+# Pruebas locales
+capt/
+logs/
+Locust_*.html
+
+# Sistema
+.DS_Store
+*Zone.Identifier
+__pycache__/
+*.pyc

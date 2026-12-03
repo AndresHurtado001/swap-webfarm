@@ -1,0 +1,187 @@
+## Definición de servicios (contenedores)
+services:
+
+  ## Servidor web 1 - Se construye desde el Dockerfile personalizado
+  web1:
+    build:
+      context: .
+      dockerfile: P4-andreshurtado-apache/DockerFileApacheP4  # Imagen personalizada de Apache creada a partir de un Dockerfile
+    image: andreshurtado-apache-image:p4 # Nombre y tag de la imagen generada
+    container_name: web1 # Nombre del contenedor en Docker
+    hostname: web1
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8080:443" # Mapeo: puerto 8080 del host -> puerto 443 del contenedor (HTTPs)
+    volumes:
+      # Montaje del directorio local con el contenido web en el directorio por defecto de Apache
+      - ./web_andreshurtado:/var/www/html:z
+      # Montaje de los certificados SSL para HTTPS
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.2 # IP fija en la red web para comunicación con el balanceador
+      red_servicios:
+        ipv4_address: 192.168.20.2 # IP fija en la red de servicios
+
+  ## Servidor web 2-8 - Usan la misma imagen construida que web1
+  web2:
+    image: andreshurtado-apache-image:p4 # Reutiliza la imagen ya construida
+    container_name: web2 
+    hostname: web2
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8081:443" # Puerto diferente en el host para acceso directo
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.3
+      red_servicios:
+        ipv4_address: 192.168.20.3
+
+  web3:
+    image: andreshurtado-apache-image:p4
+    container_name: web3
+    hostname: web3
+    cap_add:
+      - NET_ADMIN 
+    ports: 
+      - "8082:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.4
+      red_servicios:
+        ipv4_address: 192.168.20.4
+
+  web4:
+    image: andreshurtado-apache-image:p4
+    container_name: web4 
+    hostname: web4
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8083:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.5
+      red_servicios:
+        ipv4_address: 192.168.20.5
+
+  web5:
+    image: andreshurtado-apache-image:p4
+    container_name: web5 
+    hostname: web5
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8084:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.6
+      red_servicios:
+        ipv4_address: 192.168.20.6
+
+  web6:
+    image: andreshurtado-apache-image:p4
+    container_name: web6 
+    hostname: web6
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8085:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.7
+      red_servicios:
+        ipv4_address: 192.168.20.7
+
+  web7:
+    image: andreshurtado-apache-image:p4
+    container_name: web7 
+    hostname: web7
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8086:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z 
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.8
+      red_servicios:
+        ipv4_address: 192.168.20.8
+
+  web8:
+    image: andreshurtado-apache-image:p4
+    container_name: web8 
+    hostname: web8
+    cap_add:
+      - NET_ADMIN
+    ports: 
+      - "8087:443"
+    volumes:
+      - ./web_andreshurtado:/var/www/html:z
+      - ./P4-andreshurtado-certificados:/etc/apache2/ssl/:z
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.9
+      red_servicios:
+        ipv4_address: 192.168.20.9
+       
+
+  ## Balanceador de carga Nginx con soporte SSL
+  balanceador-nginx-ssl:
+    build:
+      context: .
+      dockerfile: P4-andreshurtado-nginx/DockerFileNginxP4 # Dockerfile para construir la imagen con Nginx
+    
+    image: andreshurtado-nginx-image:p4 # Nombre de la imagen del balanceador
+    container_name: BalanceadorNginxSSL # Nombre del contenedor
+
+    ports:
+    - "443:443" # Puerto HTTPS para conexiones seguras
+    - "80:80"   # Puerto HTTP 
+
+    volumes:
+      # Configuración personalizada de Nginx con el balanceo de carga
+      - ./P4-andreshurtado-nginx/andreshurtado-nginx-ssl.conf:/etc/nginx/nginx.conf:z
+      # Certificados SSL para el balanceador
+      - ./P4-andreshurtado-certificados:/etc/nginx/ssl/:z
+    depends_on:
+      - web1
+      - web2
+      - web3
+      - web4
+      - web5
+      - web6
+      - web7
+      - web8
+
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.50 # IP del balanceador en la red web
+   
+    
+## Definición de redes Docker (deben existir previamente - external: true)
+networks:
+  red_web: # Red para comunicación entre balanceador y servidores web
+    external: true
+
+  red_servicios: # Red adicional para servicios (no usada activamente en esta config)
+    external: true

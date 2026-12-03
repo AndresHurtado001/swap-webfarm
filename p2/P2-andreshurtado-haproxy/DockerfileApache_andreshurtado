@@ -1,0 +1,14 @@
+FROM debian:latest  
+
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+RUN apt-get update && \
+    apt-get install -y apache2 php libapache2-mod-php curl net-tools iputils-ping && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+
+EXPOSE 80
+
+CMD ["apache2ctl", "-D", "FOREGROUND"]

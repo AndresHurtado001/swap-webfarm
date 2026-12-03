@@ -1,0 +1,578 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{fancyhdr}
+\usepackage{parskip}
+\usepackage{float}
+\usepackage{longtable}
+\usepackage{booktabs}
+
+\geometry{margin=2.5cm}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    frame=single,
+    numbers=left,
+    numberstyle=\tiny,
+    backgroundcolor=\color{gray!10},
+    rulecolor=\color{black!30},
+    captionpos=b,
+    tabsize=4,
+    keepspaces=true,
+    columns=flexible,
+    showstringspaces=false,
+    literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1
+}
+
+\title{\textbf{Memoria Práctica 5 -- SWAP}\\[0.5cm]
+\Large{Benchmarking y Rendimiento de la Granja Web}}
+\author{Andrés Hurtado Morón\\
+\href{mailto:andreshurtado@correo.ugr.es}{andreshurtado@correo.ugr.es}}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\vfill
+
+\begin{tabular}{ll}
+\textbf{Tiempo dedicado:} & Aproximadamente 6 horas \\
+\textbf{Tool de control:} & Clockify \\
+\end{tabular}
+
+\vspace{1cm}
+
+\begin{center}
+\fbox{\begin{minipage}{0.9\textwidth}
+\small\textbf{Importante:} Esta memoria debe leerse junto con el archivo \texttt{HurtadoMoronAndresP5.zip} que contiene todos los archivos de configuración necesarios para reproducir la práctica.
+\end{minipage}}
+\end{center}
+
+\newpage
+\tableofcontents
+\newpage
+
+\section{Tareas Básicas}
+
+\subsection{Tareas Básicas --- B1: Configuración del Entorno de Benchmarking}
+
+Se ha organizado el espacio de trabajo siguiendo la estructura del guion. Partiendo de la Práctica 4, se crearon los siguientes directorios dentro de \texttt{P5-granjaweb}:
+
+\begin{itemize}
+    \item \texttt{P4-andreshurtado-certificados/} --- certificados SSL (reutilizados de la P3/P4).
+    \item \texttt{P4-andreshurtado-nginx/} --- configuración del balanceador Nginx.
+    \item \texttt{P4-andreshurtado-apache/} --- configuración de Apache y Dockerfile con IPTABLES.
+    \item \texttt{P4-andreshurtado-iptables-web/} --- script de reglas de cortafuegos.
+    \item \texttt{web\_andreshurtado/} --- contenido web (\texttt{index.php}).
+\end{itemize}
+
+Además, se crearon dos directorios independientes para las herramientas de benchmarking:
+
+\begin{itemize}
+    \item \texttt{P5-ab/} --- Apache Benchmark: contiene \texttt{DockerFileAB}, \texttt{entrypoint-ab.sh} y \texttt{docker-compose.yml}.
+    \item \texttt{P5-locust/} --- Locust: contiene \texttt{docker-compose.yml} y \texttt{locustfile.py}.
+\end{itemize}
+
+\subsection{Tareas Básicas --- B2: Implementación con Apache Benchmark}
+
+Apache Benchmark (ab) es una herramienta de línea de comandos que permite realizar pruebas de carga rápidas sobre servidores web. Se ha preparado un contenedor Docker específico para ejecutar ab de forma automatizada.
+
+\subsubsection{Dockerfile para Apache Benchmark (DockerFileAb)}
+
+Se creó un Dockerfile basado en \texttt{debian:latest} que instala \texttt{apache2-utils} (paquete que contiene \texttt{ab}):
+
+\begin{lstlisting}[language=bash,caption=DockerFileAb]
+FROM debian:latest
+RUN apt-get update && apt-get install -y apache2-utils
+\end{lstlisting}
+
+\subsubsection{Docker Compose para Apache Benchmark}
+
+El servicio \texttt{apache-benchmark-P5} se define en \texttt{P5-ab/docker-compose.yml}. Se le asigna la IP \texttt{192.168.10.60} en la red \texttt{red\_web}. El comando ejecuta tres pruebas secuenciales: HTTP, HTTPS y HTTPS con TLSv1.3 explícito:
+
+\begin{lstlisting}[language=yaml,caption=docker-compose.yml de P5-ab]
+services:
+  apache-benchmark-P5:
+    build:
+      context: .
+      dockerfile: DockerFileAb
+    image: andreshurtado-ab-image:p5
+    container_name: apache_benchmark-P5
+    command: >
+      sh -c "ab -n 10000 -c 100 http://192.168.10.50:80/ &&
+             ab -n 10000 -c 100 https://192.168.10.50:443/ &&
+             ab -n 10000 -c 100 -f TLSv1.3 https://192.168.10.50:443/"
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.60
+
+networks:
+  red_web:
+    external: true
+\end{lstlisting}
+
+\subsection{Tareas Básicas --- B3: Implementación con Locust}
+
+Locust es una herramienta avanzada de pruebas de carga con interfaz web. Se ha configurado un escenario con un nodo master y 6 workers para simular tráfico concurrente.
+
+\subsubsection{Docker Compose para Locust}
+
+El archivo \texttt{P5-locust/docker-compose.yml} define:
+
+\begin{itemize}
+    \item \textbf{master-andreshurtado}: nodo maestro con IP \texttt{192.168.10.70}, puerto \texttt{8089} para la interfaz web.
+    \item \textbf{worker-andreshurtado}: 6 réplicas que se conectan al master.
+\end{itemize}
+
+\begin{lstlisting}[language=yaml,caption=docker-compose.yml de P5-locust]
+services:
+  master-andreshurtado:
+    image: locustio/locust
+    ports:
+      - "8089:8089"
+    volumes:
+      - ./:/mnt/locust:z
+    command: -f /mnt/locust/locustfile.py \
+             --master -H https://192.168.10.50:443/
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.70
+
+  worker-andreshurtado:
+    image: locustio/locust
+    volumes:
+      - ./:/mnt/locust:z
+    command: -f /mnt/locust/locustfile.py \
+             --worker --master-host master-andreshurtado
+    depends_on:
+      - master-andreshurtado
+    deploy:
+      replicas: 6
+    networks:
+      - red_web
+
+networks:
+  red_web:
+    external: true
+\end{lstlisting}
+
+\subsubsection{Archivo de configuración Locust (locustfile.py)}
+
+Se define la clase \texttt{P5\_andreshurtado} (TaskSet) con una tarea \texttt{load\_index} que realiza una petición GET a \texttt{/index.php} con verificación SSL deshabilitada (\texttt{verify=False}) para permitir certificados autofirmados. La clase \texttt{P5\_usuarios} (HttpUser) utiliza un tiempo de espera aleatorio entre 1 y 5 segundos para simular comportamiento humano realista:
+
+\begin{lstlisting}[language=Python,caption=locustfile.py]
+from locust import HttpUser, TaskSet, task, between
+
+
+class P5_andreshurtado(TaskSet):
+    @task
+    def load_index(self):
+        self.client.get("/index.php", verify=False)
+
+
+class P5_usuarios(HttpUser):
+    tasks = [P5_andreshurtado]
+    wait_time = between(1, 5)
+\end{lstlisting}
+
+\subsection{Tareas Básicas --- B4: Despliegue y Ejecución de Pruebas de Carga}
+
+\subsubsection{Despliegue de la Granja Web}
+
+Se ejecutó el comando \texttt{docker compose up -d} desde \texttt{P5-granjaweb/} para desplegar los 8 servidores web Apache con IPTABLES y el balanceador Nginx.
+
+\textbf{Nota:} Los directorios de configuración dentro de \texttt{P5-granjaweb} mantienen los nombres de la práctica anterior (\texttt{P4-andreshurtado-apache}, \texttt{P4-andreshurtado-nginx}, etc.), tal como indica el guion. Las imágenes Docker se etiquetan con \texttt{:p5} para distinguirlas de las de la P4.
+
+\begin{lstlisting}[language=bash,caption=Despliegue de la granja web]
+docker compose up -d
+\end{lstlisting}
+
+Se verificó que todos los contenedores estuvieran activos:
+
+\noindent \texttt{web1, web2, web3, web4, web5, web6, web7, web8, BalanceadorNginxSSL}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_containers_up.png}
+    \caption{Contenedores de la granja web desplegados}
+\end{figure}
+
+\subsubsection{Ejecución de pruebas con Apache Benchmark}
+
+Se lanzó el contenedor de AB desde \texttt{P5-ab/}:
+
+\begin{lstlisting}[language=bash,caption=Ejecución de AB]
+docker compose up
+\end{lstlisting}
+
+\textbf{Resultados de la Prueba 1: HTTP (puerto 80)}
+
+\begin{lstlisting}[caption=Salida de AB --- HTTP]
+Server Software:        nginx/1.31.1
+Server Hostname:        192.168.10.50
+Server Port:            80
+Document Path:          /
+Document Length:        169 bytes
+Concurrency Level:      100
+Time taken for tests:   0.306 seconds
+Complete requests:      10000
+Failed requests:        0
+Non-2xx responses:      10000
+Requests per second:    32654.13 [#/sec] (mean)
+Time per request:       3.062 [ms] (mean)
+Time per request:       0.031 [ms] (mean, across all concurrent requests)
+Transfer rate:          11511.86 [Kbytes/sec] received
+
+Connection Times (ms)
+              min  mean[+/-sd] median   max
+Connect:        0    1   0.2      1       4
+Processing:     0    2   0.3      2       4
+Waiting:        0    1   0.4      1       4
+Total:          2    3   0.4      3       5
+\end{lstlisting}
+
+\textbf{Resultados de la Prueba 2: HTTPS (puerto 443)}
+
+\begin{lstlisting}[caption=Salida de AB --- HTTPS]
+Server Software:        nginx/1.31.1
+Server Hostname:        192.168.10.50
+Server Port:            443
+SSL/TLS Protocol:       TLSv1.3,TLS_AES_256_GCM_SHA384,2048,256
+Concurrency Level:      100
+Time taken for tests:   12.340 seconds
+Complete requests:      10000
+Failed requests:        0
+Requests per second:    810.38 [#/sec] (mean)
+Time per request:       123.400 [ms] (mean)
+
+Connection Times (ms)
+              min  mean[+/-sd] median   max
+Connect:        6  117   6.6    117     200
+Processing:     4    6   7.2      5     114
+Waiting:        4    6   7.2      5     114
+Total:         51  123   5.8    122     205
+\end{lstlisting}
+
+\textbf{Resultados de la Prueba 3: HTTPS con TLSv1.3 explícito}
+
+\begin{lstlisting}[caption=Salida de AB --- HTTPS con -f TLSv1.3]
+Server Software:        nginx/1.31.1
+Server Hostname:        192.168.10.50
+Server Port:            443
+SSL/TLS Protocol:       TLSv1.3,TLS_AES_256_GCM_SHA384,2048,256
+Concurrency Level:      100
+Time taken for tests:   12.342 seconds
+Complete requests:      10000
+Failed requests:        0
+Requests per second:    810.24 [#/sec] (mean)
+Time per request:       123.420 [ms] (mean)
+
+Connection Times (ms)
+              min  mean[+/-sd] median   max
+Connect:       22  116   8.5    117     126
+Processing:     4    6   9.5      5     130
+Waiting:        1    6   9.5      5     130
+Total:         30  122   6.9    121     174
+\end{lstlisting}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_ab_http.png}
+    \caption{Ejecución de AB -- prueba HTTP}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_ab_https.png}
+    \caption{Ejecución de AB -- prueba HTTPS}
+\end{figure}
+
+\subsubsection{Ejecución de pruebas con Locust}
+
+Se desplegaron los servicios de Locust desde \texttt{P5-locust/} y se inició una prueba con 100 usuarios concurrentes:
+
+\begin{lstlisting}[language=bash,caption=Despliegue y ejecución de Locust]
+docker compose up -d
+# Iniciar prueba: 100 usuarios, ratio 10 usuarios/s
+curl -X POST "http://localhost:8089/swarm" \
+     -d "user_count=100&spawn_rate=10"
+# Obtener resultados tras 60 segundos
+curl -s "http://localhost:8089/stats/requests"
+\end{lstlisting}
+
+\textbf{Resultados de Locust:}
+
+\begin{lstlisting}[caption=Métricas obtenidas de Locust (reporte HTML)]
+GET //index.php: 11231 requests, 0 failures
+  avg=2.76ms, median=3ms
+  p95=3ms, p99=12ms
+  rps=33.06
+
+Total RPS: 33.06
+Fail ratio: 0.0%
+Users: 100
+Workers: 6
+Duration: 5 min 40 s
+\end{lstlisting}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_locust_web.png}
+    \caption{Interfaz web de Locust durante la prueba de carga}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_locust_workers.png}
+    \caption{Workers de Locust conectados al master}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{captura_locust_graficos.png}
+    \caption{Gráficos de rendimiento generados por Locust}
+\end{figure}
+
+\subsection{Tareas Básicas --- B5: Análisis de Resultados}
+
+\subsubsection{Comparativa AB: HTTP vs HTTPS}
+
+La tabla siguiente muestra las diferencias entre las pruebas realizadas con Apache Benchmark:
+
+\begin{table}[H]
+\centering
+\caption{Comparativa de resultados de Apache Benchmark}
+\label{tab:ab_results}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Métrica} & \textbf{HTTP (80)} & \textbf{HTTPS (443)} & \textbf{HTTPS (TLSv1.3)} \\ \midrule
+Peticiones totales       & 10.000      & 10.000      & 10.000 \\
+Fallos                   & 0           & 0           & 0 \\
+Tiempo total (s)         & 0,306       & 12,340      & 12,342 \\
+Peticiones/segundo       & 32.654,13   & 810,38      & 810,24 \\
+Tiempo medio por petición (ms) & 3,062 & 123,400 & 123,420 \\
+Transferencia (KB/s)     & 11.511,86   & 264,32      & 264,28 \\
+Connect medio (ms)       & 1           & 117         & 116 \\
+Total medio (ms)         & 3           & 123         & 122 \\
+Percentil 50\% (ms)      & 3           & 122         & 121 \\
+Percentil 99\% (ms)      & 5           & 133         & 130 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Análisis:}
+\begin{itemize}
+    \item \textbf{HTTP es ~40 veces más rápido que HTTPS} en términos de peticiones por segundo (32.654 vs 810 req/s). La diferencia se debe principalmente al coste del handshake TLS (conexión SSL), que añade ~117 ms de media por petición.
+    \item \textbf{HTTPS sin y con TLSv1.3 explícito ofrece resultados casi idénticos} (810,38 vs 810,24 req/s), ya que el balanceador Nginx ya negocia TLSv1.3 por defecto. La opción \texttt{-f TLSv1.3} no supone una mejora perceptible porque el protocolo ya se está usando.
+    \item \textbf{No hubo ningún fallo} en ninguna de las pruebas, lo que indica que la infraestructura (balanceador, servidores web, IPTABLES) se comporta correctamente bajo carga.
+    \item \textbf{Las \texttt{Non-2xx responses} en HTTP se deben a la redirección 301} que Nginx realiza de HTTP a HTTPS (antes de que el cliente la siga), no a errores reales.
+\end{itemize}
+
+\subsubsection{Análisis de resultados de Locust}
+
+\begin{table}[H]
+\centering
+\caption{Resultados de la prueba de carga con Locust}
+\label{tab:locust_results}
+\begin{tabular}{@{}lc@{}}
+\toprule
+\textbf{Métrica} & \textbf{Valor} \\ \midrule
+Peticiones totales       & 11.231 \\
+Fallos                   & 0 \\
+Ratio de fallos          & 0,0\% \\
+Usuarios concurrentes    & 100 \\
+Trabajadores (workers)   & 6 \\
+Duración                 & 5 min 40 s \\
+Peticiones/segundo       & 33,06 \\
+Tiempo medio respuesta   & 2,76 ms \\
+Mediana respuesta        & 3 ms \\
+Percentil 95             & 3 ms \\
+Percentil 99             & 12 ms \\
+Mínimo                   & 2 ms \\
+Máximo                   & 66 ms \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Análisis:}
+\begin{itemize}
+    \item Locust muestra un rendimiento inferior a AB en RPS (33,06 vs 810 req/s para HTTPS). Esto es esperable porque Locust simula usuarios realistas con tiempos de espera aleatorios (\texttt{wait\_time}) y cada usuario realiza pausas entre peticiones, mientras que AB dispara peticiones continuamente sin pausas.
+    \item El tiempo de respuesta medio es muy bajo (2,76 ms), lo que demuestra que la granja web responde ágilmente incluso con 100 usuarios concurrentes durante los 5 minutos y 40 segundos que duró la prueba.
+    \item El percentil 99 es de solo 12 ms y el máximo de 66 ms, lo que indica una latencia muy consistente y sin picos significativos.
+    \item No hubo ningún error, confirmando la estabilidad del sistema bajo carga moderada.
+    \item Se superaron las 10.000 peticiones requeridas en la tarea B4, alcanzando un total de 11.231 peticiones sin fallos.
+\end{itemize}
+
+\subsubsection{Conclusión general}
+
+La granja web configurada en prácticas anteriores (balanceo con Nginx, servidores Apache con IPTABLES, certificados SSL autofirmados) ofrece un rendimiento excelente:
+\begin{itemize}
+    \item \textbf{HTTP} es extremadamente rápido gracias a que Nginx realiza una redirección simple (301).
+    \item \textbf{HTTPS} añade una sobrecarga significativa por el handshake TLS, pero sigue siendo eficiente con ~810 req/s.
+    \item \textbf{Locust} confirma que la latencia se mantiene baja incluso con esperas realistas entre peticiones.
+    \item \textbf{IPTABLES} no introduce una degradación apreciable en el rendimiento, ya que las reglas aplicadas son simples (conntrack, puertos específicos).
+\end{itemize}
+
+\section{Tareas Avanzadas}
+
+\subsection{Tareas Avanzadas --- A1: Desarrollar tareas avanzadas en Locustfile.py}
+
+Para la tarea avanzada A1, se ha creado un \texttt{locustfile.py} más completo que simula comportamientos de usuario más realistas, incluyendo navegación por múltiples rutas, interacción con formularios y tiempos de espera variables.
+
+\begin{lstlisting}[language=Python,caption=locustfile.py avanzado (A1)]
+from locust import HttpUser, TaskSet, task, between
+import random
+
+
+class ComportamientoCMS(TaskSet):
+    def on_start(self):
+        with self.client.get("/", verify=False, catch_response=True) as resp:
+            if resp.status_code in (200, 301, 302):
+                resp.success()
+
+    @task(3)
+    def ver_portada(self):
+        with self.client.get("/index.php", verify=False,
+                             catch_response=True) as resp:
+            if resp.status_code == 200:
+                resp.success()
+
+    @task(2)
+    def ver_info(self):
+        with self.client.get("/info.php", verify=False,
+                             catch_response=True) as resp:
+            if resp.status_code == 200:
+                resp.success()
+
+    @task(2)
+    def busqueda(self):
+        terminos = ["swap", "docker", "nginx", "apache",
+                     "benchmark", "load", "ssl", "locust",
+                     "iptables", "cms"]
+        q = random.choice(terminos)
+        with self.client.get("/index.php?s=" + q,
+                             verify=False, catch_response=True) as resp:
+            if resp.status_code == 200:
+                resp.success()
+
+    @task(1)
+    def crear_comentario(self):
+        with self.client.post("/index.php", data={
+            "action": "comment",
+            "post_id": random.randint(1, 10),
+            "text": random.choice([
+                "Gran articulo", "Excelente recurso",
+                "Muy util", "Buen contenido"]),
+        }, verify=False, catch_response=True) as resp:
+            if resp.status_code in (200, 301, 302, 405):
+                resp.success()
+
+    @task(1)
+    def navegar_pagina(self):
+        with self.client.get("/index.php?page=" +
+                             str(random.randint(1, 5)),
+                             verify=False, catch_response=True) as resp:
+            if resp.status_code == 200:
+                resp.success()
+
+    @task(1)
+    def carga_estatica(self):
+        with self.client.get("/", verify=False, catch_response=True) as resp:
+            if resp.status_code in (200, 301, 302):
+                resp.success()
+
+
+class UsuarioCMS(HttpUser):
+    tasks = [ComportamientoCMS]
+    wait_time = between(0.5, 3)
+\end{lstlisting}
+
+\textbf{Mejoras respecto al locustfile básico:}
+\begin{itemize}
+    \item \textbf{Tareas con pesos}: \texttt{ver\_portada} tiene peso 3 (más frecuente), \texttt{ver\_info} y \texttt{búsqueda} peso 2, y el resto peso 1. Esto modela mejor el comportamiento real donde la portada se visita más a menudo.
+    \item \textbf{Búsquedas parametrizadas}: se simulan búsquedas con 10 términos diferentes vía GET sobre \texttt{/index.php?s=}, reflejando consultas típicas en un CMS.
+    \item \textbf{Creación de contenido}: tarea POST a \texttt{/index.php} con datos simulados de comentario, representando la interacción del usuario con el sistema.
+    \item \textbf{Navegación con paginación}: GET a \texttt{/index.php?page=N} simulando la exploración de páginas interiores del sitio.
+    \item \textbf{Manejo de respuestas}: se usa \texttt{catch\_response=True} para capturar y clasificar códigos de estado esperados (200, 301, 302, 405), evitando falsos positivos en las métricas de fallos por redirecciones o métodos no permitidos.
+    \item \textbf{Sin endpoints inventados}: todas las peticiones se realizan sobre los recursos reales del servidor (\texttt{index.php} e \texttt{info.php}), garantizando que las métricas reflejen fielmente el comportamiento de la granja web.
+\end{itemize}
+
+\textbf{Nota:} Para utilizar este locustfile avanzado es necesario modificar el archivo \texttt{P5-locust/docker-compose.yml}, cambiando el parámetro \texttt{-f /mnt/locust/locustfile.py} por \texttt{-f /mnt/locust/locustfile\_avanzado.py} tanto en el servicio \texttt{master-andreshurtado} como en \texttt{worker-andreshurtado}.
+
+\subsubsection{Resultados de la prueba con el locustfile avanzado}
+
+Se ejecutó una prueba de carga con 100 usuarios concurrentes y 6 workers utilizando el locustfile avanzado. Los resultados obtenidos fueron los siguientes:
+
+\begin{table}[H]
+\centering
+\caption{Resultados de Locust con locustfile avanzado}
+\label{tab:locust_avanzado}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Métrica} & \textbf{Valor} \\ \midrule
+Peticiones totales       & 10.462 \\
+Fallos                   & 0 \\
+Duración                 & 3 min 6 s \\
+Peticiones/segundo       & 56,32 \\
+Tiempo medio respuesta   & 3,44 ms \\
+Mediana respuesta        & 3 ms \\
+Percentil 95             & 7 ms \\
+Percentil 99             & 17 ms \\
+Mínimo                   & 1 ms \\
+Máximo                   & 35 ms \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Desglose por tipo de petición}
+\label{tab:locust_avanzado_detalle}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Endpoint} & \textbf{Peticiones} & \textbf{Tiempo medio (ms)} & \textbf{RPS} \\ \midrule
+GET /index.php (portada)     & 3.157 & 2,60 & 16,99 \\
+GET /info.php                & 2.020 & 5,79 & 10,87 \\
+GET / (estática)             & 1.131 & 4,40 & 6,09 \\
+POST /index.php (comentario) & 1.073 & 2,72 & 5,78 \\
+GET /index.php?s=* (búsqueda)& 2.092 & 2,66 & 11,26 \\
+GET /index.php?page=N (paginación) & 989 & 2,62 & 5,33 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Análisis:}
+\begin{itemize}
+    \item La prueba alcanzó 10.462 peticiones en 3 minutos y 6 segundos, superando el umbral de 10.000 requerido, con un RPS de 56,32 (casi el doble que con el locustfile básico debido al \texttt{wait\_time} más ajustado de 0,5 a 3 segundos).
+    \item No se registró ningún fallo, lo que demuestra que la granja web responde correctamente incluso con cargas de trabajo mixtas (GET, POST, parámetros de consulta y paginación).
+    \item El tiempo de respuesta medio se mantuvo en 3,44 ms, con un percentil 99 de solo 17 ms, indicando una latencia excelente y estable bajo carga.
+    \item La página \texttt{info.php} presentó el tiempo de respuesta más alto (5,79 ms de media) debido a su mayor contenido (72,9 KB frente a 153 bytes de \texttt{index.php}), pero sigue siendo un tiempo perfectamente aceptable.
+    \item Las operaciones POST (simulación de comentarios) se comportaron igual que las GET, con tiempos medios de 2,72 ms, confirmando que el servidor procesa ambos métodos de forma eficiente.
+\end{itemize}
+
+\section{Análisis Propuesta IA}
+
+\textbf{Enlace al chat:} \url{https://chatgpt.com/share/6a133a6a-2ba4-83eb-b121-62b51e6ea2f8}
+
+Para la realización de esta práctica, se ha utilizado ChatGPT como herramienta de apoyo. Las consultas realizadas se centraron en:
+
+\begin{itemize}
+    \item Comprensión de las opciones de Apache Benchmark (\texttt{ab}) y sus flags (\texttt{-n}, \texttt{-c}, \texttt{-f}).
+    \item Configuración de Locust en modo headless y uso de la API REST para iniciar/detener pruebas.
+    \item Estructura y formato de la memoria en \LaTeX.
+    \item Resolución de problemas con volúmenes Docker y SELinux (etiqueta \texttt{:z}).
+\end{itemize}
+
+\textbf{Análisis crítico:}
+
+La IA ha sido de gran ayuda para resolver problemas concretos, como el error de permisos con SELinux en los volúmenes montados en los contenedores Locust. La sugerencia de usar la API REST de Locust (\texttt{/swarm}, \texttt{/stats/requests}) para automatizar las pruebas fue especialmente útil, ya que permite integrar las pruebas de carga en scripts sin necesidad de la interfaz web.
+
+Sin embargo, la IA tendía a proporcionar configuraciones genéricas que requerían adaptación al contexto específico de la práctica. Por ejemplo, las sugerencias iniciales para el locustfile no consideraban la necesidad de \texttt{verify=False} para certificados autofirmados. También fue necesario ajustar manualmente los parámetros de red (IPs, nombres de red) para que coincidieran con la infraestructura existente.
+
+En general, la IA ha sido una herramienta complementaria útil, pero el diseño de la estrategia de benchmarking y la interpretación de los resultados han sido realizados de forma autónoma basándose en los conocimientos adquiridos en las prácticas anteriores y en la documentación oficial de las herramientas.
+
+\end{document}

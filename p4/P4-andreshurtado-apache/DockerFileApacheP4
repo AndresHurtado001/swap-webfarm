@@ -1,0 +1,38 @@
+# Imagen base: Debian última versión estable
+FROM debian:latest  
+
+# Metadatos de la imagen
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+# Instalación de Apache2, PHP y utilidades de red necesarias
+# Se limpia el caché de apt para reducir el tamaño de la imagen
+RUN apt-get update && \
+    apt-get install -y apache2 php libapache2-mod-php curl net-tools iputils-ping iptables && \ 
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# CONFIG DE IPTABLES
+COPY P4-andreshurtado-iptables-web/ /
+RUN chmod +x /entrypoint.sh /andreshurtado-iptables-web.sh
+# Configurar ENTRYPOINT
+ENTRYPOINT ["/entrypoint.sh"]
+
+# Copiar certificados SSL al directorio de Apache
+COPY P4-andreshurtado-certificados/ /etc/apache2/ssl/
+
+# Copiar la configuración del sitio virtual SSL a los sitios disponibles de Apache
+COPY P4-andreshurtado-apache/andreshurtado-apache-ssl.conf /etc/apache2/sites-available/andreshurtado-apache-ssl.conf
+
+# Establecer permisos restrictivos en el certificado (solo propietario puede leer/escribir)
+RUN chmod 600 /etc/apache2/ssl/certificado_andreshurtado.crt
+
+# Activar el módulo SSL de Apache y habilitar el sitio virtual con SSL
+RUN a2enmod ssl && a2ensite andreshurtado-apache-ssl
+
+
+# Exponer el puerto 443 para conexiones HTTPS y 80 para HTTP
+EXPOSE 443
+
+# Comando para ejecutar Apache en primer plano (necesario para que el contenedor no se detenga)
+CMD ["apache2ctl", "-D", "FOREGROUND"]

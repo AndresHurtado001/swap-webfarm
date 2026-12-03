@@ -1,0 +1,31 @@
+# Imagen base: Nginx última versión oficial
+FROM nginx:latest
+
+# Metadatos de la imagen
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+# Instalar utilidades de red para depuración y diagnósticos dentro del contenedor
+RUN apt-get update && \
+    apt-get install -y curl net-tools iputils-ping && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Crear directorio para almacenar los certificados SSL
+RUN mkdir -p /etc/nginx/ssl 
+
+# Copiar todos los certificados SSL (raíz, intermedio, servidor y claves) al directorio de Nginx
+COPY P3-andreshurtado-certificados/ /etc/nginx/ssl/
+
+# Sustituir la configuración por defecto de Nginx por la configuración personalizada de balanceo con SSL
+COPY P3-andreshurtado-nginx/andreshurtado-nginx-ssl.conf /etc/nginx/nginx.conf
+
+# Establecer permisos de lectura para todos en el archivo de configuración
+RUN chmod 644 /etc/nginx/nginx.conf
+
+# Exponer puertos: 443 para HTTPS y 80 para HTTP
+EXPOSE 443
+# EXPOSE 80
+
+# Ejecutar Nginx en primer plano (modo daemon desactivado para contenedores Docker)
+CMD ["nginx", "-g", "daemon off;"]

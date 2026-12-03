@@ -1,0 +1,18 @@
+services:
+  apache-benchmark-P5:
+    build:
+      context: .
+      dockerfile: DockerFileAb
+    image: andreshurtado-ab-image:p5
+    container_name: apache_benchmark-P5
+    command: >
+      sh -c "ab -n 10000 -c 100 http://192.168.10.50:80/ &&
+             ab -n 10000 -c 100 https://192.168.10.50:443/ &&
+             ab -n 10000 -c 100 -f TLSv1.3 https://192.168.10.50:443/"
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.60
+
+networks:
+  red_web:
+    external: true

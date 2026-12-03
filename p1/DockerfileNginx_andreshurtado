@@ -1,0 +1,14 @@
+FROM debian:latest  
+
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+RUN apt-get update && \
+    apt-get install -y nginx php-fpm curl net-tools iputils-ping && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+
+EXPOSE 80
+
+CMD ["bash", "-c", "php-fpm8.4 -D && nginx -g 'daemon off;'"]

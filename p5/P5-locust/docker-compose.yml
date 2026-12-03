@@ -1,0 +1,27 @@
+services:
+  master-andreshurtado:
+    image: locustio/locust
+    ports:
+      - "8089:8089"
+    volumes:
+      - ./:/mnt/locust:z
+    command: -f /mnt/locust/locustfile_avanzado.py --master -H https://192.168.10.50:443/
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.70
+
+  worker-andreshurtado:
+    image: locustio/locust
+    volumes:
+      - ./:/mnt/locust:z
+    command: -f /mnt/locust/locustfile_avanzado.py --worker --master-host master-andreshurtado
+    depends_on:
+      - master-andreshurtado
+    deploy:
+      replicas: 6
+    networks:
+      - red_web
+
+networks:
+  red_web:
+    external: true

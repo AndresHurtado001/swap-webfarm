@@ -1,0 +1,22 @@
+FROM debian:latest
+
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+RUN apt-get update && \
+    apt-get install -y apache2 php libapache2-mod-php curl net-tools iputils-ping iptables && \ 
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY P4-andreshurtado-iptables-web/ /
+RUN chmod +x /entrypoint.sh /andreshurtado-iptables-web.sh
+ENTRYPOINT ["/entrypoint.sh"]
+
+COPY P4-andreshurtado-certificados/ /etc/apache2/ssl/
+COPY P4-andreshurtado-apache/andreshurtado-apache-ssl.conf /etc/apache2/sites-available/andreshurtado-apache-ssl.conf
+
+RUN chmod 600 /etc/apache2/ssl/certificado_andreshurtado.crt
+RUN a2enmod ssl && a2ensite andreshurtado-apache-ssl
+
+EXPOSE 443
+CMD ["apache2ctl", "-D", "FOREGROUND"]

@@ -1,0 +1,159 @@
+## Archivo docker-compose.yml para el proyecto p2
+## Autor: Andrés Hurtado
+## Fecha: 12-03-26
+## Este archivo crea 8 contenedores con Apache, cada uno con su propia IP en dos redes diferentes (red_web y red_servicios).
+
+
+services:
+
+  web1:
+    build:
+      context: .
+      dockerfile: DockerfileApache_andreshurtado  ##Imagen personalizada de Apache creada a partir de un Dockerfile
+    image: andreshurtado-apache-image:p2 
+    container_name: web1 
+    hostname: web1 ##Asignación de un hostname personalizado para el contenedor
+    ports:
+      - "8080:80" ##Mapeo del puerto 80 del contenedor al puerto 8080 del host
+    volumes:
+      - ./web_andreshurtado:/var/www/html ##Montaje del directorio local web_andreshurtado en el directorio /var/www/html del contenedor
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.2 ##Asignación de una IP estática
+      red_servicios:
+        ipv4_address: 192.168.20.2 
+
+  web2:
+    image: andreshurtado-apache-image:p2
+    container_name: web2 
+    hostname: web2
+    ports:
+      - "8081:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.3
+      red_servicios:
+        ipv4_address: 192.168.20.3
+
+  web3:
+    image: andreshurtado-apache-image:p2
+    container_name: web3
+    hostname: web3 ##Asignación de un hostname personalizado para el contenedor 
+    ports:
+      - "8082:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.4
+      red_servicios:
+        ipv4_address: 192.168.20.4
+  web4:
+    image: andreshurtado-apache-image:p2
+    container_name: web4 
+    hostname: web4
+    ports:
+      - "8083:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.5
+      red_servicios:
+        ipv4_address: 192.168.20.5
+
+  web5:
+    image: andreshurtado-apache-image:p2
+    container_name: web5 
+    hostname: web5
+    ports:
+      - "8084:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.6
+      red_servicios:
+        ipv4_address: 192.168.20.6
+
+  web6:
+    image: andreshurtado-apache-image:p2
+    container_name: web6 
+    hostname: web6
+    ports:
+      - "8085:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.7
+      red_servicios:
+        ipv4_address: 192.168.20.7
+
+  web7:
+    image: andreshurtado-apache-image:p2
+    container_name: web7 
+    hostname: web7
+    ports:
+      - "8086:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.8
+      red_servicios:
+        ipv4_address: 192.168.20.8
+
+  web8:
+    image: andreshurtado-apache-image:p2
+    container_name: web8 
+    hostname: web8
+    ports:
+      - "8087:80"
+    volumes:
+      - ./web_andreshurtado:/var/www/html
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.9
+      red_servicios:
+        ipv4_address: 192.168.20.9
+      
+  
+  balanceador-haproxy:
+    build:
+      context: .
+      dockerfile: DockerfileHAProxy  
+    image: andreshurtado-haproxy-image:p2
+    container_name: balanceador-haproxy
+  
+    ports:
+    - "9000:9000"
+    - "80:80"
+
+    volumes:
+    - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg
+      
+    depends_on:
+      - web1
+      - web2
+      - web3
+      - web4
+      - web5
+      - web6
+      - web7
+      - web8
+      
+    networks:
+      red_web:
+        ipv4_address: 192.168.10.50
+      
+
+networks:
+  red_web:
+    external: true
+
+  red_servicios:
+    external: true
+      

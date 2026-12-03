@@ -1,0 +1,8 @@
+FROM haproxy:latest
+
+LABEL maintainer="Andrés Hurtado Morón"
+LABEL company="UGR"
+
+EXPOSE 80 9000
+
+CMD ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
